@@ -14,7 +14,7 @@ import android.widget.TextView;
 
 /** Petunjuk mengaktifkan tombol melayang (Aksesibilitas). Tidak perlu izin "tampil di atas aplikasi lain". */
 public class MainActivity extends Activity {
-    private TextView status;
+    private TextView status, freeform;
 
     private int dp(float v) { return Math.round(v * getResources().getDisplayMetrics().density); }
 
@@ -36,6 +36,15 @@ public class MainActivity extends Activity {
         open.setOnClickListener(v -> startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
         col.addView(open);
         col.addView(text("Pilih \"Perekam Layar\" lalu aktifkan. Jika tombolnya abu-abu (Android 13+): Info aplikasi > titik tiga > Izinkan setelan terbatas.", 13, "#9AA0A6", false));
+        col.addView(text("Jendela melayang (tombol biru di menu): buka aplikasi lain sebagai jendela kecil di atas aplikasi lain. Butuh mode jendela bebas:", 13, "#E8EAED", true));
+        col.addView(text("1) Tentang ponsel > ketuk Nomor build 7 kali.  2) Opsi pengembang > aktifkan \"Aktifkan jendela bentuk bebas\" dan \"Paksa aktivitas dapat diubah ukurannya\".  3) Mulai ulang HP.", 13, "#9AA0A6", false));
+        freeform = text("", 13, "#FDD663", true);
+        col.addView(freeform);
+        Button dev = new Button(this);
+        dev.setText("Buka Opsi pengembang");
+        dev.setAllCaps(false);
+        dev.setOnClickListener(v -> { try { startActivity(new Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)); } catch (Exception e) { startActivity(new Intent(Settings.ACTION_DEVICE_INFO_SETTINGS)); } });
+        col.addView(dev);
         col.addView(text("Screenshot: Android 9 ke atas. Rekam layar: tekan tombol rekam, izinkan, dan ketuk tombol merah untuk berhenti. Suara mikrofon ikut terekam bila diizinkan.", 13, "#9AA0A6", false));
         setContentView(col);
     }
@@ -45,6 +54,9 @@ public class MainActivity extends Activity {
         boolean on = FloatService.instance != null;
         status.setText(on ? "Aktif. Tombol melayang sudah tampil." : "Belum aktif.");
         status.setTextColor(Color.parseColor(on ? "#81C995" : "#FDD663"));
+        boolean ff = WindowPickerActivity.freeformReady(this);
+        freeform.setText(ff ? "Mode jendela bebas: aktif." : "Mode jendela bebas: belum aktif (aplikasi akan terbuka layar penuh).");
+        freeform.setTextColor(Color.parseColor(ff ? "#81C995" : "#FDD663"));
     }
 
     private TextView text(String s, int sp, String color, boolean bold) {

@@ -155,6 +155,12 @@ public class FloatService extends AccessibilityService {
         }
         shot.setOnClickListener(v -> { setMenu(false); screenshot(); });
         rec.setOnClickListener(v -> { setMenu(false); startRecord(); });
+        win.setOnClickListener(v -> {
+            setMenu(false);
+            Intent i = new Intent(this, WindowPickerActivity.class);
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(i);
+        });
         close.setOnClickListener(v -> setMenu(false));
 
         LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(-2, -2);
