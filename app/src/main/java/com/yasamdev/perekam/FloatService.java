@@ -48,6 +48,7 @@ public class FloatService extends AccessibilityService {
     private WindowManager.LayoutParams lp;
     private boolean menuOpen = false, docked = false;
     private static volatile long armUntil = 0;   // dialog izin rekam layar diketuk otomatis hanya sampai waktu ini
+    private final Runnable menuCloseTask = () -> { if (menuOpen) setMenu(false); }; // cadangan: menu menutup sendiri bila dibiarkan
     private final Runnable dockTask = () -> { if (!menuOpen) dock(true); };
     private final Runnable tick = new Runnable() {
         @Override public void run() { refresh(); ui.postDelayed(this, 500); }
@@ -163,7 +164,7 @@ public class FloatService extends AccessibilityService {
 
         lp = new WindowManager.LayoutParams(-2, -2, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
-                        | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS, PixelFormat.TRANSLUCENT);
+                        | WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS, PixelFormat.TRANSLUCENT);
         lp.gravity = Gravity.TOP | Gravity.START;
         android.content.SharedPreferences sp = getSharedPreferences("pos", MODE_PRIVATE);
         lp.x = sp.getInt("x", dp(8));
@@ -198,6 +199,11 @@ public class FloatService extends AccessibilityService {
                 }
                 return false;
             }
+        });
+        // Sentuh di luar tombol (layar apa pun) = menu menutup sendiri; sentuhan tetap diteruskan ke aplikasi di bawahnya.
+        root.setOnTouchListener((v, ev) -> {
+            if (ev.getAction() == MotionEvent.ACTION_OUTSIDE && menuOpen) setMenu(false);
+            return false;
         });
         wm.addView(root, lp);
         ui.postDelayed(() -> dock(true), 2500);
@@ -235,7 +241,8 @@ public class FloatService extends AccessibilityService {
 
     private void setMenu(boolean open) {
         menuOpen = open;
-        if (open) ui.removeCallbacks(dockTask); else scheduleDock();
+        ui.removeCallbacks(menuCloseTask);
+        if (open) { ui.removeCallbacks(dockTask); ui.postDelayed(menuCloseTask, 6000); } else scheduleDock();
         menu.setVisibility(open ? View.VISIBLE : View.GONE);
         if (!docked) main.setAlpha(open ? 1f : 0.7f);
         try { wm.updateViewLayout(root, lp); } catch (Exception ignored) { }
