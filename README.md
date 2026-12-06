@@ -14,7 +14,7 @@ Push ke GitHub, lalu jalankan workflow **Build Keyboard AI APK** (Actions). APK 
 ## Pasang
 1. Pasang APK, buka **Yasam Keyboard AI**, isi alamat server (domain production Vercel, tanpa `/api`) dan key, tekan **Simpan & cek key**.
 2. **Buka pengaturan keyboard**, aktifkan Yasam Keyboard AI, lalu **Pilih keyboard aktif**.
-3. Untuk Balas dan Scan: Aksesibilitas, aktifkan **Yasam Keyboard AI - Pembaca Layar**.
+3. Untuk Balas dan Scan: Aksesibilitas, aktifkan **Keyboard - Pembaca Layar**.
 
 Pembaca layar hanya membaca saat Balas/Scan ditekan dan hanya mengirim ke server Anda. Key tidak ada di kode.
 Matikan Deployment Protection untuk `/api/*` di Vercel agar keyboard bisa menghubungi server.

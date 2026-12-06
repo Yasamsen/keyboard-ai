@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">Yasam Keyboard AI</string>
-    <string name="reader_label">Yasam Keyboard AI - Pembaca Layar</string>
-    <string name="reader_desc">Membaca teks (dan tangkapan layar) hanya saat Anda menekan Balas atau Scan di keyboard, lalu mengirimnya ke server Yasam AI. Tidak berjalan di latar belakang.</string>
+    <string name="app_name">Keyboard</string>
+    <string name="reader_label">Keyboard - Pembaca Layar</string>
+    <string name="reader_desc">Membaca teks (dan tangkapan layar) hanya saat Anda menekan Balas atau Scan di keyboard, lalu mengirimnya ke server Anda. Tidak berjalan di latar belakang.</string>
 </resources>

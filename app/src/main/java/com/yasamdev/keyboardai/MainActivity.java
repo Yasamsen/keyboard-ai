@@ -31,22 +31,22 @@ public class MainActivity extends Activity {
         col.setPadding(dp(20), dp(36), dp(20), dp(24));
         sv.addView(col);
 
-        col.addView(text("Yasam Keyboard AI", 24, true));
-        col.addView(text("Keyboard dengan Tanya AI, Balas otomatis, dan Scan Soal. Memakai server Yasam AI yang sama dengan aplikasi apk-ai.", 14, false));
+        col.addView(text("Keyboard", 24, true));
+        col.addView(text("Isi alamat server dan key, lalu aktifkan keyboard.", 14, false));
 
         col.addView(label("1. Alamat server"));
         serverIn = input("https://domain-kamu.vercel.app", false);
         serverIn.setText(Prefs.server(this));
         col.addView(serverIn);
 
-        col.addView(label("2. Key akses (VIP atau user)"));
+        col.addView(label("2. Key"));
         keyIn = input("Masukkan key", true);
         keyIn.setText(Prefs.key(this));
         col.addView(keyIn);
 
         saveBtn = button("Simpan & cek key", v -> save());
         col.addView(saveBtn);
-        status = text(Prefs.ready(this) ? "Tersimpan. Tingkatan: " + Prefs.tier(this).toUpperCase() : "Belum tersimpan.", 14, false);
+        status = text(Prefs.ready(this) ? "Tersimpan." : "Belum tersimpan.", 14, false);
         col.addView(status);
 
         col.addView(label("3. Aktifkan keyboard"));
@@ -57,11 +57,9 @@ public class MainActivity extends Activity {
         }));
 
         col.addView(label("4. Aktifkan pembaca layar (untuk Balas & Scan)"));
-        col.addView(text("Pembaca layar hanya membaca saat Anda menekan Balas atau Scan Soal. Di Aksesibilitas pilih \"Yasam Keyboard AI - Pembaca Layar\" lalu aktifkan.", 13, false));
+        col.addView(text("Pembaca layar hanya membaca saat Anda menekan Balas atau Scan Soal. Di Aksesibilitas pilih \"Keyboard - Pembaca Layar\" lalu aktifkan.", 13, false));
         col.addView(button("Buka pengaturan aksesibilitas", v -> startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))));
 
-        col.addView(label("Catatan"));
-        col.addView(text("VIP: scan tanpa antrean dan bisa membaca soal berupa gambar (butuh Android 11+). User biasa: ada jeda antrean dari server dan scan hanya dari teks layar.", 13, false));
         setContentView(sv);
     }
 
@@ -73,7 +71,7 @@ public class MainActivity extends Activity {
         status.setText("Memeriksa key...");
         new Thread(() -> {
             String msg; String tier = null;
-            try { tier = Api.verify(server, key); msg = "Key benar. Tingkatan: " + tier.toUpperCase(); }
+            try { tier = Api.verify(server, key); msg = "Key benar."; }
             catch (Exception e) { msg = e.getMessage() == null ? "Gagal memeriksa key." : e.getMessage(); }
             final String fMsg = msg; final String fTier = tier;
             runOnUiThread(() -> {

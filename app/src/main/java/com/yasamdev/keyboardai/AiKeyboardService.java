@@ -25,67 +25,116 @@ import java.util.concurrent.Executors;
 
 /** Keyboard AI: QWERTY biasa + bar AI (Tanya, Balas, Scan) yang memakai backend apk-ai. */
 public class AiKeyboardService extends InputMethodService {
-    private static final int BG = Color.parseColor("#12142B");
-    private static final int KEY = Color.parseColor("#2A2E55");
-    private static final int KEY_SPECIAL = Color.parseColor("#3B4180");
-    private static final int ACCENT = Color.parseColor("#7C5CFF");
-
+    private int cBg, cKey, cSpecial, cText, cHint, cAccent, cAccentText, cPanel, cDivider;
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final ExecutorService io = Executors.newSingleThreadExecutor();
-    private LinearLayout root, keysBox;
+    private LinearLayout root, keysBox, panel;
     private TextView result;
-    private Button insertBtn;
+    private TextView insertBtn, closeBtn;
     private boolean shift = false, symbols = false, busy = false;
     private String pending = "";
     private int pendingDeleteLen = 0;
 
     private int dp(float v) { return Math.round(v * getResources().getDisplayMetrics().density); }
 
+    private void palette() {
+        boolean dark = (getResources().getConfiguration().uiMode & android.content.res.Configuration.UI_MODE_NIGHT_MASK)
+                == android.content.res.Configuration.UI_MODE_NIGHT_YES;
+        if (dark) {
+            cBg = Color.parseColor("#202124"); cKey = Color.parseColor("#3C4043"); cSpecial = Color.parseColor("#2D2F31");
+            cText = Color.parseColor("#E8EAED"); cHint = Color.parseColor("#9AA0A6");
+            cAccent = Color.parseColor("#8AB4F8"); cAccentText = Color.parseColor("#202124");
+            cPanel = Color.parseColor("#2D2F31"); cDivider = Color.parseColor("#3C4043");
+        } else {
+            cBg = Color.parseColor("#ECEFF1"); cKey = Color.WHITE; cSpecial = Color.parseColor("#D2D6DA");
+            cText = Color.parseColor("#202124"); cHint = Color.parseColor("#80868B");
+            cAccent = Color.parseColor("#1A73E8"); cAccentText = Color.WHITE;
+            cPanel = Color.WHITE; cDivider = Color.parseColor("#D2D6DA");
+        }
+    }
+
     @Override public View onCreateInputView() {
+        palette();
         root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(BG);
-        root.setPadding(dp(4), dp(4), dp(4), dp(6));
+        root.setBackgroundColor(cBg);
+        root.setPadding(dp(3), 0, dp(3), dp(6));
 
-        // Baris tombol AI
-        LinearLayout ai = row();
-        ai.addView(aiButton("Tanya AI", v -> actionAsk()));
-        ai.addView(aiButton("Balas", v -> actionReply()));
-        ai.addView(aiButton("Scan Soal", v -> actionScan()));
-        root.addView(ai);
+        // Baris atas bergaya baris saran: tiga kata polos, tanpa warna mencolok.
+        LinearLayout strip = row();
+        strip.setLayoutParams(new LinearLayout.LayoutParams(-1, dp(42)));
+        strip.addView(stripItem("Tanya", v -> actionAsk()));
+        strip.addView(divider());
+        strip.addView(stripItem("Balas", v -> actionReply()));
+        strip.addView(divider());
+        strip.addView(stripItem("Scan", v -> actionScan()));
+        root.addView(strip);
 
-        // Hasil AI
+        // Panel hasil: hanya tampil saat ada hasil.
+        panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setBackground(round(cPanel, 12));
+        panel.setVisibility(View.GONE);
+        LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(-1, -2);
+        plp.setMargins(dp(4), dp(2), dp(4), dp(4));
+        root.addView(panel, plp);
+
         ScrollView sv = new ScrollView(this);
-        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(-1, dp(84));
-        slp.setMargins(dp(2), dp(4), dp(2), dp(2));
-        sv.setLayoutParams(slp);
-        sv.setBackground(round(Color.parseColor("#1B1F40"), 10));
+        sv.setLayoutParams(new LinearLayout.LayoutParams(-1, dp(88)));
         result = new TextView(this);
-        result.setTextColor(Color.WHITE);
-        result.setTextSize(14);
-        result.setPadding(dp(10), dp(8), dp(10), dp(8));
-        result.setText(Prefs.ready(this)
-                ? "Ketik pertanyaan lalu tekan Tanya AI, atau tekan Balas / Scan Soal untuk membaca layar."
-                : "Buka aplikasi Yasam Keyboard AI dulu untuk mengisi alamat server dan key.");
+        result.setTextColor(cText);
+        result.setTextSize(15);
+        result.setPadding(dp(12), dp(10), dp(12), dp(6));
         sv.addView(result);
-        root.addView(sv);
+        panel.addView(sv);
 
-        insertBtn = new Button(this);
-        insertBtn.setText("Sisipkan jawaban");
-        insertBtn.setAllCaps(false);
-        insertBtn.setTextColor(Color.WHITE);
-        insertBtn.setBackground(round(ACCENT, 10));
-        insertBtn.setVisibility(View.GONE);
-        insertBtn.setOnClickListener(v -> insertPending());
-        LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(-1, dp(40));
-        ilp.setMargins(dp(2), dp(2), dp(2), dp(2));
-        root.addView(insertBtn, ilp);
+        LinearLayout actions = row();
+        actions.setGravity(Gravity.END);
+        closeBtn = textAction("Tutup", cHint, v -> hidePanel());
+        insertBtn = textAction("Sisipkan", cAccent, v -> insertPending());
+        actions.addView(closeBtn);
+        actions.addView(insertBtn);
+        panel.addView(actions);
 
         keysBox = new LinearLayout(this);
         keysBox.setOrientation(LinearLayout.VERTICAL);
         root.addView(keysBox);
         buildKeys();
         return root;
+    }
+
+    private TextView stripItem(String label, View.OnClickListener l) {
+        TextView t = new TextView(this);
+        t.setText(label);
+        t.setTextColor(cText);
+        t.setTextSize(16);
+        t.setGravity(Gravity.CENTER);
+        t.setLayoutParams(new LinearLayout.LayoutParams(0, -1, 1f));
+        t.setOnClickListener(l);
+        return t;
+    }
+
+    private View divider() {
+        View v = new View(this);
+        v.setBackgroundColor(cDivider);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(1), dp(20));
+        v.setLayoutParams(lp);
+        return v;
+    }
+
+    private TextView textAction(String label, int color, View.OnClickListener l) {
+        TextView t = new TextView(this);
+        t.setText(label);
+        t.setTextColor(color);
+        t.setTextSize(14);
+        t.setPadding(dp(16), dp(8), dp(16), dp(10));
+        t.setOnClickListener(l);
+        return t;
+    }
+
+    private void hidePanel() {
+        pending = "";
+        panel.setVisibility(View.GONE);
     }
 
     @Override public void onStartInputView(EditorInfo info, boolean restarting) {
@@ -101,7 +150,7 @@ public class AiKeyboardService extends InputMethodService {
         InputConnection ic = getCurrentInputConnection();
         CharSequence before = ic == null ? null : ic.getTextBeforeCursor(1000, 0);
         final String q = before == null ? "" : before.toString().trim();
-        if (q.isEmpty()) { show("Ketik pertanyaan di kolom teks dulu, lalu tekan Tanya AI.", false); return; }
+        if (q.isEmpty()) { show("Ketik pertanyaan di kolom teks dulu, lalu tekan Tanya.", false); return; }
         final int delLen = before.length();
         run("Menunggu jawaban AI...", () -> Api.chat(Prefs.server(this), Prefs.key(this), q), delLen);
     }
@@ -113,7 +162,7 @@ public class AiKeyboardService extends InputMethodService {
         if (s != null) screen = s.readScreenText();
         if (screen.length() < 3) screen = clipboardText();
         if (screen.length() < 3) {
-            show("Tidak ada teks yang bisa dibaca. Aktifkan 'Yasam Keyboard AI - Pembaca Layar' di Aksesibilitas, atau salin pesan lawan bicara dulu.", false);
+            show("Tidak ada teks yang bisa dibaca. Aktifkan 'Keyboard - Pembaca Layar' di Aksesibilitas, atau salin pesan lawan bicara dulu.", false);
             return;
         }
         if (screen.length() > 1500) screen = screen.substring(screen.length() - 1500);
@@ -131,11 +180,11 @@ public class AiKeyboardService extends InputMethodService {
         if (!ready()) return;
         ScreenReaderService s = ScreenReaderService.instance;
         if (s == null) {
-            show("Aktifkan 'Yasam Keyboard AI - Pembaca Layar' di Pengaturan > Aksesibilitas dulu.", false);
+            show("Aktifkan 'Keyboard - Pembaca Layar' di Pengaturan > Aksesibilitas dulu.", false);
             return;
         }
         final String text = s.readScreenText();
-        final boolean vip = Prefs.isVip(this);
+        final boolean vip = true;
         if (text.length() >= 60 || !vip) {
             if (text.length() < 20) {
                 show(vip ? "Teks soal tidak terbaca." : "Teks soal tidak terbaca. Membaca soal dari gambar khusus VIP.", false);
@@ -178,7 +227,7 @@ public class AiKeyboardService extends InputMethodService {
     }
 
     private boolean ready() {
-        if (!Prefs.ready(this)) { show("Buka aplikasi Yasam Keyboard AI dulu untuk mengisi alamat server dan key.", false); return false; }
+        if (!Prefs.ready(this)) { show("Buka aplikasi Keyboard dulu untuk mengisi alamat server dan key.", false); return false; }
         if (busy) return false;
         return true;
     }
@@ -186,6 +235,7 @@ public class AiKeyboardService extends InputMethodService {
     private void show(String text, boolean canInsert) {
         if (result == null) return;
         result.setText(text);
+        panel.setVisibility(View.VISIBLE);
         insertBtn.setVisibility(canInsert ? View.VISIBLE : View.GONE);
     }
 
@@ -198,7 +248,7 @@ public class AiKeyboardService extends InputMethodService {
         ic.endBatchEdit();
         pending = "";
         pendingDeleteLen = 0;
-        insertBtn.setVisibility(View.GONE);
+        hidePanel();
     }
 
     private String clipboardText() {
@@ -224,38 +274,52 @@ public class AiKeyboardService extends InputMethodService {
 
     private void buildKeys() {
         keysBox.removeAllViews();
-        keysBox.addView(charRow(symbols ? S1 : L1));
-        keysBox.addView(charRow(symbols ? S2 : L2));
+        keysBox.addView(charRow(symbols ? S1 : L1, 0f));
+        keysBox.addView(charRow(symbols ? S2 : L2, symbols ? 0f : 0.5f));
         LinearLayout r3 = row();
-        r3.addView(special(symbols ? "=" : (shift ? "SHIFT" : "shift"), 1.4f, v -> {
+        r3.addView(special(symbols ? "=\\<" : "\u21E7", 1.5f, shift && !symbols, v -> {
             if (!symbols) { shift = !shift; buildKeys(); }
         }));
         for (String k : (symbols ? S3 : L3)) r3.addView(charKey(k));
-        Button del = special("DEL", 1.4f, null);
+        Button del = special("\u232B", 1.5f, false, null);
         del.setOnTouchListener(new RepeatDelete());
         r3.addView(del);
         keysBox.addView(r3);
         LinearLayout r4 = row();
-        r4.addView(special(symbols ? "ABC" : "123", 1.4f, v -> { symbols = !symbols; shift = false; buildKeys(); }));
-        r4.addView(special("Ganti", 1.2f, v -> switchKeyboard()));
-        r4.addView(charKeyText(",", 1f));
-        Button space = special("spasi", 4f, v -> commit(" "));
+        r4.addView(special(symbols ? "ABC" : "?123", 1.5f, false, v -> { symbols = !symbols; shift = false; buildKeys(); }));
+        r4.addView(special("\uD83C\uDF10", 1f, false, v -> switchKeyboard()));
+        r4.addView(charKeyText(",", 1f, true));
+        Button space = keyButton("Indonesia", cKey, 4.5f);
+        space.setTextSize(12);
+        space.setTextColor(cHint);
+        space.setOnClickListener(v -> commit(" "));
         r4.addView(space);
-        r4.addView(charKeyText(".", 1f));
-        r4.addView(special("ENTER", 1.6f, v -> enter()));
+        r4.addView(charKeyText(".", 1f, true));
+        Button enter = keyButton("\u21B5", cAccent, 1.5f);
+        enter.setTextColor(cAccentText);
+        enter.setOnClickListener(v -> enter());
+        r4.addView(enter);
         keysBox.addView(r4);
     }
 
-    private LinearLayout charRow(String[] keys) {
+    private LinearLayout charRow(String[] keys, float pad) {
         LinearLayout r = row();
+        if (pad > 0) r.addView(spacer(pad));
         for (String k : keys) r.addView(charKey(k));
+        if (pad > 0) r.addView(spacer(pad));
         return r;
     }
 
-    private Button charKey(String k) { return charKeyText(shift && !symbols ? k.toUpperCase() : k, 1f); }
+    private View spacer(float weight) {
+        View v = new View(this);
+        v.setLayoutParams(new LinearLayout.LayoutParams(0, dp(1), weight));
+        return v;
+    }
 
-    private Button charKeyText(String label, float weight) {
-        Button b = keyButton(label, KEY, weight);
+    private Button charKey(String k) { return charKeyText(shift && !symbols ? k.toUpperCase() : k, 1f, false); }
+
+    private Button charKeyText(String label, float weight, boolean small) {
+        Button b = keyButton(label, small ? cSpecial : cKey, weight);
         b.setOnClickListener(v -> {
             commit(label);
             if (shift && !symbols) { shift = false; buildKeys(); }
@@ -263,10 +327,11 @@ public class AiKeyboardService extends InputMethodService {
         return b;
     }
 
-    private Button special(String label, float weight, View.OnClickListener l) {
-        Button b = keyButton(label, KEY_SPECIAL, weight);
+    private Button special(String label, float weight, boolean active, View.OnClickListener l) {
+        Button b = keyButton(label, active ? cAccent : cSpecial, weight);
+        b.setTextColor(active ? cAccentText : cText);
+        b.setTextSize(label.length() > 2 ? 14 : 18);
         if (l != null) b.setOnClickListener(l);
-        b.setTextSize(12);
         return b;
     }
 
@@ -274,22 +339,34 @@ public class AiKeyboardService extends InputMethodService {
         Button b = new Button(this);
         b.setText(label);
         b.setAllCaps(false);
-        b.setTextColor(Color.WHITE);
-        b.setTextSize(17);
+        b.setTextColor(cText);
+        b.setTextSize(20);
         b.setTypeface(Typeface.DEFAULT);
         b.setPadding(0, 0, 0, 0);
-        b.setBackground(round(color, 8));
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(46), weight);
+        b.setMinHeight(0);
+        b.setMinimumHeight(0);
+        b.setMinWidth(0);
+        b.setMinimumWidth(0);
+        b.setStateListAnimator(null);
+        b.setBackground(keyBg(color));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(50), weight);
         lp.setMargins(dp(2), dp(3), dp(2), dp(3));
         b.setLayoutParams(lp);
         return b;
     }
 
-    private Button aiButton(String label, View.OnClickListener l) {
-        Button b = keyButton(label, ACCENT, 1f);
-        b.setTextSize(13);
-        b.setOnClickListener(l);
-        return b;
+    private android.graphics.drawable.StateListDrawable keyBg(int color) {
+        android.graphics.drawable.StateListDrawable d = new android.graphics.drawable.StateListDrawable();
+        d.addState(new int[]{android.R.attr.state_pressed}, round(shade(color), 7));
+        d.addState(new int[]{}, round(color, 7));
+        return d;
+    }
+
+    private int shade(int c) {
+        float[] hsv = new float[3];
+        Color.colorToHSV(c, hsv);
+        hsv[2] = hsv[2] > 0.5f ? hsv[2] * 0.85f : Math.min(1f, hsv[2] * 1.4f + 0.08f);
+        return Color.HSVToColor(hsv);
     }
 
     private LinearLayout row() {
