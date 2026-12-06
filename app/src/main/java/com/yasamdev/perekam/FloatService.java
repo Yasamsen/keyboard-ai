@@ -21,6 +21,10 @@ import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.WindowManager;
 import android.view.accessibility.AccessibilityEvent;
+import android.view.accessibility.AccessibilityNodeInfo;
+import android.view.accessibility.AccessibilityWindowInfo;
+import java.util.ArrayList;
+import java.util.List;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -42,14 +46,51 @@ public class FloatService extends AccessibilityService {
     private LinearLayout root, menu;
     private TextView main;
     private WindowManager.LayoutParams lp;
-    private boolean menuOpen = false;
+    private boolean menuOpen = false, docked = false;
+    private static volatile long armUntil = 0;   // dialog izin rekam layar diketuk otomatis hanya sampai waktu ini
+    private final Runnable dockTask = () -> { if (!menuOpen) dock(true); };
     private final Runnable tick = new Runnable() {
         @Override public void run() { refresh(); ui.postDelayed(this, 500); }
     };
 
     private int dp(float v) { return Math.round(v * getResources().getDisplayMetrics().density); }
 
-    @Override public void onAccessibilityEvent(AccessibilityEvent e) { }
+    /** Setelah tombol rekam ditekan, ketuk otomatis tombol "Mulai sekarang" pada dialog izin sistem (hanya dari SystemUI, maks 20 detik). */
+    @Override public void onAccessibilityEvent(AccessibilityEvent e) {
+        if (e == null || System.currentTimeMillis() > armUntil) return;
+        CharSequence p = e.getPackageName();
+        if (p == null || !p.toString().contains("systemui")) return;
+        ui.postDelayed(this::acceptCastDialog, 250);
+    }
+
+    private void acceptCastDialog() {
+        if (System.currentTimeMillis() > armUntil) return;
+        List<AccessibilityNodeInfo> roots = new ArrayList<>();
+        try {
+            List<AccessibilityWindowInfo> wins = getWindows();
+            if (wins != null) for (AccessibilityWindowInfo w : wins) { AccessibilityNodeInfo r = w.getRoot(); if (r != null) roots.add(r); }
+            AccessibilityNodeInfo a = getRootInActiveWindow();
+            if (a != null) roots.add(a);
+        } catch (Exception ignored) { }
+        String[] labels = {"Start now", "Mulai sekarang", "START NOW", "Start", "Mulai"};
+        for (AccessibilityNodeInfo root : roots) {
+            CharSequence pk = root.getPackageName();
+            if (pk == null || !pk.toString().contains("systemui")) continue;
+            for (String label : labels) {
+                List<AccessibilityNodeInfo> found = root.findAccessibilityNodeInfosByText(label);
+                if (found == null) continue;
+                for (AccessibilityNodeInfo n : found) {
+                    CharSequence cn = n.getClassName();
+                    if (cn == null || !cn.toString().endsWith("Button")) continue;
+                    AccessibilityNodeInfo c = n;
+                    for (int i = 0; i < 3 && c != null; i++) {
+                        if (c.isClickable() && c.performAction(AccessibilityNodeInfo.ACTION_CLICK)) { armUntil = 0; return; }
+                        c = c.getParent();
+                    }
+                }
+            }
+        }
+    }
     @Override public void onInterrupt() { }
 
     @Override protected void onServiceConnected() {
@@ -134,6 +175,7 @@ public class FloatService extends AccessibilityService {
             @Override public boolean onTouch(View v, MotionEvent e) {
                 switch (e.getAction()) {
                     case MotionEvent.ACTION_DOWN:
+                        ui.removeCallbacks(dockTask);
                         dx = e.getRawX(); dy = e.getRawY(); sx = lp.x; sy = lp.y; moved = false;
                         return true;
                     case MotionEvent.ACTION_MOVE: {
@@ -147,17 +189,22 @@ public class FloatService extends AccessibilityService {
                         return true;
                     }
                     case MotionEvent.ACTION_UP:
-                        if (moved) sp.edit().putInt("x", lp.x).putInt("y", lp.y).apply();
-                        else onMainTap();
+                        if (moved) {
+                            if (docked) { docked = false; main.setAlpha(0.7f); main.setScaleX(1f); main.setScaleY(1f); }
+                            sp.edit().putInt("x", lp.x).putInt("y", lp.y).apply();
+                            scheduleDock();
+                        } else onMainTap();
                         return true;
                 }
                 return false;
             }
         });
         wm.addView(root, lp);
+        ui.postDelayed(() -> dock(true), 2500);
     }
 
     private void onMainTap() {
+        if (docked) { dock(false); scheduleDock(); return; } // ketukan pertama hanya memunculkan tombol, supaya tidak kepencet
         if (RecorderService.recording) {
             startService(new Intent(this, RecorderService.class).setAction("STOP"));
             return;
@@ -165,10 +212,32 @@ public class FloatService extends AccessibilityService {
         setMenu(!menuOpen);
     }
 
+    private void scheduleDock() {
+        ui.removeCallbacks(dockTask);
+        if (!menuOpen) ui.postDelayed(dockTask, 2500);
+    }
+
+    /** Mengecil, redup, dan menempel setengah di tepi layar terdekat; atau keluar lagi. */
+    private void dock(boolean on) {
+        if (root == null || main == null) return;
+        docked = on;
+        int sw = getResources().getDisplayMetrics().widthPixels, size = dp(46);
+        boolean left = lp.x + size / 2f < sw / 2f;
+        if (on) {
+            main.animate().alpha(0.25f).scaleX(0.6f).scaleY(0.6f).setDuration(220).start();
+            lp.x = left ? -dp(24) : sw - dp(22);
+        } else {
+            main.animate().alpha(RecorderService.recording ? 0.9f : 0.7f).scaleX(1f).scaleY(1f).setDuration(180).start();
+            lp.x = left ? dp(4) : sw - size - dp(4);
+        }
+        try { wm.updateViewLayout(root, lp); } catch (Exception ignored) { }
+    }
+
     private void setMenu(boolean open) {
         menuOpen = open;
+        if (open) ui.removeCallbacks(dockTask); else scheduleDock();
         menu.setVisibility(open ? View.VISIBLE : View.GONE);
-        main.setAlpha(open ? 1f : 0.7f);
+        if (!docked) main.setAlpha(open ? 1f : 0.7f);
         try { wm.updateViewLayout(root, lp); } catch (Exception ignored) { }
     }
 
@@ -180,13 +249,13 @@ public class FloatService extends AccessibilityService {
             main.setText(String.format(Locale.US, "■\n%d:%02d", s / 60, s % 60));
             main.setTextSize(10);
             main.setBackground(circle(Color.parseColor("#E5C5221F"), true));
-            main.setAlpha(0.9f);
+            if (!docked) main.setAlpha(0.9f);
             if (menuOpen) setMenu(false);
         } else if ("◎".equals(main.getText().toString()) == false) {
             main.setText("◎");
             main.setTextSize(20);
             main.setBackground(circle(Color.parseColor("#CC202124"), true));
-            main.setAlpha(menuOpen ? 1f : 0.7f);
+            if (!docked) main.setAlpha(menuOpen ? 1f : 0.7f);
         }
     }
 
@@ -248,6 +317,7 @@ public class FloatService extends AccessibilityService {
     // ---------- Rekam layar ----------
 
     private void startRecord() {
+        armUntil = System.currentTimeMillis() + 20000;
         Intent i = new Intent(this, RecordPermissionActivity.class);
         i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         startActivity(i);

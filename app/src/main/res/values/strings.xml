@@ -1,4 +1,4 @@
 <resources>
     <string name="app_name">Perekam Layar</string>
-    <string name="service_desc">Menampilkan tombol melayang untuk screenshot dan rekam layar. Hasilnya disimpan ke Galeri. Layanan ini tidak membaca isi layar.</string>
+    <string name="service_desc">Menampilkan tombol melayang untuk screenshot dan rekam layar, dan mengetuk tombol Mulai pada dialog izin rekam layar sistem setelah Anda menekan rekam. Hasilnya disimpan ke Galeri. Isi layar tidak dibaca atau dikirim ke mana pun.</string>
 </resources>
