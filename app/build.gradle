@@ -1,11 +1,11 @@
 plugins { id 'com.android.application' }
 
 android {
-    namespace 'com.yasamdev.keyboardai'
+    namespace 'com.yasamdev.perekam'
     compileSdk 35
     defaultConfig {
-        applicationId 'com.yasamdev.keyboardai'
-        minSdk 24
+        applicationId 'com.yasamdev.perekam'
+        minSdk 29
         targetSdk 35
         versionCode 1
         versionName '1.0'

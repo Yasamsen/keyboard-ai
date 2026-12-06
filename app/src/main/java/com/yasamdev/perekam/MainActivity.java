@@ -1,16 +1,18 @@
-package com.yasamdev.keyboardai;
+package com.yasamdev.perekam;
 
+import android.Manifest;
 import android.app.Activity;
 import android.content.Intent;
 import android.graphics.Color;
 import android.graphics.Typeface;
+import android.os.Build;
 import android.os.Bundle;
 import android.provider.Settings;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
-/** Layar pembuka: hanya petunjuk mengaktifkan Aksesibilitas. Server dan key sudah tertanam saat build. */
+/** Petunjuk mengaktifkan tombol melayang (Aksesibilitas). Tidak perlu izin "tampil di atas aplikasi lain". */
 public class MainActivity extends Activity {
     private TextView status;
 
@@ -18,33 +20,31 @@ public class MainActivity extends Activity {
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
+        if (Build.VERSION.SDK_INT >= 33) requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 1);
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
-        col.setBackgroundColor(Color.parseColor("#0F1226"));
+        col.setBackgroundColor(Color.parseColor("#202124"));
         col.setPadding(dp(24), dp(56), dp(24), dp(24));
-
-        TextView title = text("Yasam AI", 26, "#EAEAFF", true);
-        col.addView(title);
-        col.addView(text("Tombol Y melayang akan muncul di atas semua aplikasi setelah izin Aksesibilitas diaktifkan.", 14, "#9AA0D6", false));
-        status = text("", 15, "#34D399", true);
+        col.addView(text("Perekam Layar", 26, "#E8EAED", true));
+        col.addView(text("Tombol melayang untuk screenshot dan rekam layar. Hasilnya langsung masuk Galeri.", 14, "#9AA0A6", false));
+        status = text("", 15, "#81C995", true);
         status.setPadding(0, dp(18), 0, dp(10));
         col.addView(status);
-
         Button open = new Button(this);
         open.setText("Buka pengaturan Aksesibilitas");
         open.setAllCaps(false);
         open.setOnClickListener(v -> startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
         col.addView(open);
-
-        col.addView(text("Pilih \"Yasam AI\" lalu aktifkan. Jika tombolnya abu-abu (Android 13+): Info aplikasi > titik tiga > Izinkan setelan terbatas.", 13, "#9AA0D6", false));
+        col.addView(text("Pilih \"Perekam Layar\" lalu aktifkan. Jika tombolnya abu-abu (Android 13+): Info aplikasi > titik tiga > Izinkan setelan terbatas.", 13, "#9AA0A6", false));
+        col.addView(text("Screenshot: Android 9 ke atas. Rekam layar: tekan tombol rekam, izinkan, dan ketuk tombol merah untuk berhenti. Suara mikrofon ikut terekam bila diizinkan.", 13, "#9AA0A6", false));
         setContentView(col);
     }
 
     @Override protected void onResume() {
         super.onResume();
-        boolean on = ScreenReaderService.instance != null;
-        status.setText(on ? "Aktif. Tombol Y sudah tampil di layar." : "Belum aktif.");
-        status.setTextColor(Color.parseColor(on ? "#34D399" : "#FBBF24"));
+        boolean on = FloatService.instance != null;
+        status.setText(on ? "Aktif. Tombol melayang sudah tampil." : "Belum aktif.");
+        status.setTextColor(Color.parseColor(on ? "#81C995" : "#FDD663"));
     }
 
     private TextView text(String s, int sp, String color, boolean bold) {

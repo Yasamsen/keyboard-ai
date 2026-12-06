@@ -1,12 +1,7 @@
-name: Build Yasam AI APK
+name: Build Perekam Layar APK
 
 on:
   workflow_dispatch:
-    inputs:
-      key:
-        description: "Key VIP (kosongkan bila sudah ada secret YASAM_KEY)"
-        required: false
-        type: string
   push:
     branches: [main]
 
@@ -26,22 +21,6 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.9"
-      - name: Tanam server dan key ke aplikasi
-        env:
-          APP_KEY: ${{ inputs.key || secrets.YASAM_KEY }}
-          APP_SERVER: ${{ vars.YASAM_SERVER || 'https://apk-ai-e9w41.vercel.app' }}
-        run: |
-          python3 - <<'PY'
-          import os, json
-          key = os.environ.get("APP_KEY", "").strip()
-          server = os.environ["APP_SERVER"].strip().rstrip("/")
-          if not key:
-              raise SystemExit("Secret YASAM_KEY belum diisi (Settings > Secrets and variables > Actions).")
-          if not server.startswith("https://"):
-              raise SystemExit("Server harus https")
-          src = "package com.yasamdev.keyboardai;\n\nfinal class Config {\n    static final String SERVER = %s;\n    static final String KEY = %s;\n    static final String PANEL_URL = SERVER + \"/yasam/panel.html\";\n}\n" % (json.dumps(server), json.dumps(key))
-          open("app/src/main/java/com/yasamdev/keyboardai/Config.java", "w").write(src)
-          PY
       - name: Install Android SDK packages
         shell: bash
         run: |
@@ -55,5 +34,5 @@ jobs:
         run: gradle --no-daemon assembleDebug
       - uses: actions/upload-artifact@v4
         with:
-          name: yasam-ai-apk
+          name: perekam-layar-apk
           path: app/build/outputs/apk/debug/app-debug.apk

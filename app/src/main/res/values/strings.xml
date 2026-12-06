@@ -1,5 +1,4 @@
 <resources>
-    <string name="app_name">Yasam AI</string>
-    <string name="reader_label">Yasam AI</string>
-    <string name="reader_desc">Menampilkan tombol Yasam AI melayang. Membaca teks layar, memotret layar, dan mengetuk pilihan jawaban hanya atas perintah Anda dari panel Yasam AI.</string>
+    <string name="app_name">Perekam Layar</string>
+    <string name="service_desc">Menampilkan tombol melayang untuk screenshot dan rekam layar. Hasilnya disimpan ke Galeri. Layanan ini tidak membaca isi layar.</string>
 </resources>
