@@ -31,8 +31,8 @@ public class MainActivity extends Activity {
         col.setPadding(dp(20), dp(36), dp(20), dp(24));
         sv.addView(col);
 
-        col.addView(text("Keyboard", 24, true));
-        col.addView(text("Isi alamat server dan key, lalu aktifkan keyboard.", 14, false));
+        col.addView(text("Asisten", 24, true));
+        col.addView(text("Isi alamat server dan key, lalu aktifkan panel melayang.", 14, false));
 
         col.addView(label("1. Alamat server"));
         serverIn = input("https://domain-kamu.vercel.app", false);
@@ -49,15 +49,8 @@ public class MainActivity extends Activity {
         status = text(Prefs.ready(this) ? "Tersimpan." : "Belum tersimpan.", 14, false);
         col.addView(status);
 
-        col.addView(label("3. Aktifkan keyboard"));
-        col.addView(button("Buka pengaturan keyboard", v -> startActivity(new Intent(Settings.ACTION_INPUT_METHOD_SETTINGS))));
-        col.addView(button("Pilih keyboard aktif", v -> {
-            InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
-            if (imm != null) imm.showInputMethodPicker();
-        }));
-
-        col.addView(label("4. Aktifkan pembaca layar (untuk Balas & Scan)"));
-        col.addView(text("Pembaca layar hanya membaca saat Anda menekan Balas atau Scan Soal. Di Aksesibilitas pilih \"Keyboard - Pembaca Layar\" lalu aktifkan.", 13, false));
+        col.addView(label("3. Aktifkan panel melayang"));
+        col.addView(text("Di Aksesibilitas pilih \"Asisten - Panel Layar\" lalu aktifkan. Bubble kecil muncul di tepi layar: ketuk untuk membuka panel, tahan dan geser untuk memindahkan. Jika tombolnya abu-abu (Android 13+), buka Info aplikasi > titik tiga > Izinkan setelan terbatas.", 13, false));
         col.addView(button("Buka pengaturan aksesibilitas", v -> startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))));
 
         setContentView(sv);
