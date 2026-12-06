@@ -1,335 +1,524 @@
 package com.yasamdev.keyboardai;
 
 import android.accessibilityservice.AccessibilityService;
-import android.graphics.Bitmap;
-import android.graphics.ColorSpace;
-import android.hardware.HardwareBuffer;
-import android.os.Build;
-import android.util.Base64;
-import android.view.Display;
-import android.view.accessibility.AccessibilityEvent;
-import android.view.accessibility.AccessibilityNodeInfo;
-import android.view.accessibility.AccessibilityWindowInfo;
-
+import android.accessibilityservice.GestureDescription;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
+import android.graphics.Bitmap;
 import android.graphics.Color;
+import android.graphics.ColorSpace;
+import android.graphics.Path;
 import android.graphics.PixelFormat;
+import android.graphics.Rect;
+import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.hardware.HardwareBuffer;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
-import android.text.InputType;
+import android.util.Base64;
+import android.view.ContextThemeWrapper;
+import android.view.Display;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
+import android.view.WindowInsets;
 import android.view.WindowManager;
-import android.widget.EditText;
-import android.widget.LinearLayout;
-import android.widget.ScrollView;
+import android.view.accessibility.AccessibilityEvent;
+import android.view.accessibility.AccessibilityNodeInfo;
+import android.view.accessibility.AccessibilityWindowInfo;
+import android.view.inputmethod.InputMethodManager;
+import android.webkit.JavascriptInterface;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
 import android.widget.TextView;
+import android.widget.Toast;
+
+import org.json.JSONObject;
 
 import java.io.ByteArrayOutputStream;
+import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
+import java.util.regex.Pattern;
 
 /**
- * Panel melayang + pembaca layar. Layar hanya dibaca saat pengguna menekan Scan / Balas. Teks dikumpulkan dari jendela aplikasi, tangkapan layar butuh Android 11+.
+ * Yasam AI melayang untuk seluruh HP. Panel-nya adalah panel.html dari server yang sama dengan apk-ai
+ * (tampilan dan fitur identik); layanan ini menyediakan jembatan YasamHost: membaca layar, memilih jawaban,
+ * menekan tombol lanjut, dan memotret layar lewat Aksesibilitas.
  */
 public class ScreenReaderService extends AccessibilityService {
     static volatile ScreenReaderService instance;
-    private static final int MAX_CHARS = 7000;
+
+    private static final float FAB_ALPHA = 0.5f, FAB_HIDDEN_ALPHA = 0.2f;
+    private final Handler ui = new Handler(Looper.getMainLooper());
+    private WindowManager wm;
+    private TextView fab;
+    private WindowManager.LayoutParams fabLp, panelLp;
+    private WebView panelWeb;
+    private boolean panelOpen = false, panelLoaded = false, fabHidden = false;
+    private int imeH = 0;
+    private Runnable changeTask;
 
     interface ShotCallback { void done(String base64OrNull); }
 
-    @Override protected void onServiceConnected() {
-        instance = this;
-        try { showBubble(); } catch (Exception ignored) { }
-    }
-    @Override public void onAccessibilityEvent(AccessibilityEvent e) { }
-    @Override public void onInterrupt() { }
-    @Override public boolean onUnbind(android.content.Intent i) { removeAll(); instance = null; return super.onUnbind(i); }
-    @Override public void onDestroy() { removeAll(); instance = null; super.onDestroy(); }
-
-    // ---------- Panel melayang ----------
-
-    private final Handler ui = new Handler(Looper.getMainLooper());
-    private final ExecutorService io = Executors.newSingleThreadExecutor();
-    private WindowManager wm;
-    private TextView bubble;
-    private WindowManager.LayoutParams bubbleLp, panelLp;
-    private LinearLayout panel;
-    private EditText input;
-    private TextView result;
-    private boolean panelOpen = false, busy = false;
-    private String lastAnswer = "";
-
     private int dp(float v) { return Math.round(v * getResources().getDisplayMetrics().density); }
 
-    private GradientDrawable round(int color, int radiusDp) {
+    // ---------- Siklus hidup ----------
+
+    @Override protected void onServiceConnected() {
+        instance = this;
+        ui.post(() -> { try { setup(); } catch (Throwable t) { toast("Yasam AI gagal tampil: " + t.getMessage()); } });
+    }
+
+    @Override public void onInterrupt() { }
+
+    @Override public boolean onUnbind(android.content.Intent i) { teardown(); instance = null; return super.onUnbind(i); }
+    @Override public void onDestroy() { teardown(); instance = null; super.onDestroy(); }
+
+    private void teardown() {
+        try { if (panelWeb != null) { wm.removeView(panelWeb); panelWeb.destroy(); } } catch (Exception ignored) { }
+        try { if (fab != null) wm.removeView(fab); } catch (Exception ignored) { }
+        panelWeb = null; fab = null; panelOpen = false;
+    }
+
+    /** Isi halaman berubah (soal berikutnya pada kuis satu halaman): beri tahu panel untuk auto scan. */
+    @Override public void onAccessibilityEvent(AccessibilityEvent e) {
+        if (panelWeb == null || !panelLoaded || e == null) return;
+        CharSequence pkg = e.getPackageName();
+        String p = pkg == null ? "" : pkg.toString();
+        if (p.equals(getPackageName()) || p.contains("inputmethod") || p.contains("systemui")) return;
+        if (changeTask != null) ui.removeCallbacks(changeTask);
+        changeTask = () -> sendToPanel("onContentChanged", "");
+        ui.postDelayed(changeTask, 1200);
+    }
+
+    // ---------- Jendela melayang ----------
+
+    private void setup() {
+        wm = (WindowManager) getSystemService(Context.WINDOW_SERVICE);
+        setupPanel();
+        setupFab();
+    }
+
+    private GradientDrawable oval() {
         GradientDrawable g = new GradientDrawable();
-        g.setColor(color);
-        g.setCornerRadius(dp(radiusDp));
+        g.setShape(GradientDrawable.OVAL);
+        g.setColors(new int[]{Color.parseColor("#7C3AED"), Color.parseColor("#06B6D4")});
+        g.setOrientation(GradientDrawable.Orientation.TL_BR);
+        g.setStroke(dp(2), Color.parseColor("#80FFFFFF"));
         return g;
     }
 
-    private void removeAll() {
-        try { if (panel != null && panelOpen) wm.removeView(panel); } catch (Exception ignored) { }
-        try { if (bubble != null) wm.removeView(bubble); } catch (Exception ignored) { }
-        panelOpen = false; bubble = null; panel = null;
-    }
-
-    private void showBubble() {
-        if (bubble != null) return;
-        wm = (WindowManager) getSystemService(Context.WINDOW_SERVICE);
-        final int size = dp(44);
-        bubble = new TextView(this);
-        bubble.setText("\u2726");
-        bubble.setTextColor(Color.WHITE);
-        bubble.setTextSize(18);
-        bubble.setGravity(Gravity.CENTER);
-        GradientDrawable bg = new GradientDrawable();
-        bg.setShape(GradientDrawable.OVAL);
-        bg.setColor(Color.parseColor("#3C4043"));
-        bubble.setBackground(bg);
-        bubble.setAlpha(0.55f);
-        bubbleLp = new WindowManager.LayoutParams(size, size, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
-                PixelFormat.TRANSLUCENT);
-        bubbleLp.gravity = Gravity.TOP | Gravity.START;
-        bubbleLp.x = 0;
-        bubbleLp.y = dp(220);
+    private void setupFab() {
+        final int size = dp(56);
+        fab = new TextView(this);
+        fab.setText("Y");
+        fab.setTextColor(Color.WHITE);
+        fab.setTextSize(16);
+        fab.setTypeface(null, Typeface.BOLD);
+        fab.setGravity(Gravity.CENTER);
+        fab.setBackground(oval());
+        fab.setElevation(dp(8));
+        fab.setAlpha(FAB_ALPHA);
+        fabLp = new WindowManager.LayoutParams(size, size, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+                        | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS, PixelFormat.TRANSLUCENT);
+        fabLp.gravity = Gravity.TOP | Gravity.START;
+        android.content.SharedPreferences sp = getSharedPreferences("yasam_fab", MODE_PRIVATE);
+        int sw = getResources().getDisplayMetrics().widthPixels, sh = getResources().getDisplayMetrics().heightPixels;
+        fabLp.x = sp.getInt("x", sw - size - dp(8));
+        fabLp.y = sp.getInt("y", Math.round(sh * 0.45f));
         final int slop = ViewConfiguration.get(this).getScaledTouchSlop();
-        bubble.setOnTouchListener(new View.OnTouchListener() {
+        fab.setOnTouchListener(new View.OnTouchListener() {
             float dx, dy; int sx, sy; boolean moved;
             @Override public boolean onTouch(View v, MotionEvent e) {
                 switch (e.getAction()) {
                     case MotionEvent.ACTION_DOWN:
-                        dx = e.getRawX(); dy = e.getRawY(); sx = bubbleLp.x; sy = bubbleLp.y; moved = false;
+                        dx = e.getRawX(); dy = e.getRawY(); sx = fabLp.x; sy = fabLp.y; moved = false;
                         return true;
-                    case MotionEvent.ACTION_MOVE:
+                    case MotionEvent.ACTION_MOVE: {
                         float mx = e.getRawX() - dx, my = e.getRawY() - dy;
                         if (Math.abs(mx) > slop || Math.abs(my) > slop) moved = true;
-                        if (moved) { bubbleLp.x = sx + Math.round(mx); bubbleLp.y = sy + Math.round(my); try { wm.updateViewLayout(bubble, bubbleLp); } catch (Exception ignored) { } }
+                        if (moved && !fabHidden) {
+                            fabLp.x = Math.max(0, Math.min(getResources().getDisplayMetrics().widthPixels - size, sx + Math.round(mx)));
+                            fabLp.y = Math.max(0, Math.min(getResources().getDisplayMetrics().heightPixels - size, sy + Math.round(my)));
+                            try { wm.updateViewLayout(fab, fabLp); } catch (Exception ignored) { }
+                        }
                         return true;
+                    }
                     case MotionEvent.ACTION_UP:
-                        if (!moved) togglePanel();
+                        if (moved) {
+                            sp.edit().putInt("x", fabLp.x).putInt("y", fabLp.y).apply();
+                        } else if (fabHidden) {
+                            setFabHidden(false);
+                        } else {
+                            openPanel();
+                        }
                         return true;
                 }
                 return false;
             }
         });
-        wm.addView(bubble, bubbleLp);
+        fab.setOnLongClickListener(v -> { if (fabHidden) setFabHidden(false); return true; });
+        wm.addView(fab, fabLp);
+        android.animation.ObjectAnimator pulse = android.animation.ObjectAnimator.ofPropertyValuesHolder(fab,
+                android.animation.PropertyValuesHolder.ofFloat("scaleX", 1f, 1.08f),
+                android.animation.PropertyValuesHolder.ofFloat("scaleY", 1f, 1.08f));
+        pulse.setDuration(1300);
+        pulse.setStartDelay(2400);
+        pulse.setRepeatCount(android.animation.ValueAnimator.INFINITE);
+        pulse.setRepeatMode(android.animation.ValueAnimator.REVERSE);
+        pulse.start();
     }
 
-    private void togglePanel() { if (panelOpen) closePanel(); else openPanel(); }
+    private void setFabHidden(boolean hidden) {
+        if (fab == null) return;
+        fabHidden = hidden;
+        int sw = getResources().getDisplayMetrics().widthPixels, size = dp(56);
+        boolean left = fabLp.x + size / 2f < sw / 2f;
+        if (hidden) {
+            fab.animate().alpha(FAB_HIDDEN_ALPHA).scaleX(0.55f).scaleY(0.55f).setDuration(220).start();
+            fabLp.x = left ? Math.round(-size * 0.32f) : Math.round(sw - size * 0.68f);
+        } else {
+            fab.animate().alpha(FAB_ALPHA).scaleX(1f).scaleY(1f).setDuration(220).start();
+            fabLp.x = left ? dp(8) : sw - size - dp(8);
+        }
+        try { wm.updateViewLayout(fab, fabLp); } catch (Exception ignored) { }
+    }
 
-    private void closePanel() {
-        if (!panelOpen) return;
-        try { wm.removeView(panel); } catch (Exception ignored) { }
-        panelOpen = false;
-        if (bubble != null) bubble.setAlpha(0.55f);
+    private void setupPanel() {
+        panelWeb = new WebView(new ContextThemeWrapper(this, android.R.style.Theme_DeviceDefault));
+        panelWeb.setBackgroundColor(Color.TRANSPARENT);
+        WebSettings ps = panelWeb.getSettings();
+        ps.setJavaScriptEnabled(true);
+        ps.setDomStorageEnabled(true);
+        panelWeb.addJavascriptInterface(new PanelBridge(), "YasamHost");
+        panelWeb.addJavascriptInterface(new OverlayBridge(), "YasamOv");
+        panelWeb.setWebViewClient(new WebViewClient() {
+            @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                return !request.getUrl().toString().startsWith(Config.SERVER + "/");
+            }
+            @Override public void onPageFinished(WebView view, String url) {
+                super.onPageFinished(view, url);
+                if (url == null || !url.startsWith(Config.SERVER + "/")) return;
+                panelLoaded = true;
+                // Auto scan mati di pemakaian pertama (di semua aplikasi, bukan hanya halaman soal); bisa dinyalakan dari tombolnya.
+                // Beri tahu aplikasi saat kolom ketik fokus supaya tinggi panel menyesuaikan keyboard.
+                view.evaluateJavascript("(function(){try{if(!localStorage.getItem('ov_init')){localStorage.setItem('ov_init','1');"
+                        + "var b=document.getElementById('btnAuto');if(b&&/ON/.test(b.textContent))b.click();}"
+                        + "var t=document.getElementById('input');if(t&&!t.__ov){t.__ov=1;"
+                        + "t.addEventListener('focus',function(){YasamOv.typing(true)});"
+                        + "t.addEventListener('blur',function(){YasamOv.typing(false)});}}catch(e){}})()", null);
+            }
+            @Override public void onReceivedError(WebView view, WebResourceRequest request, android.webkit.WebResourceError error) {
+                super.onReceivedError(view, request, error);
+                if (request.isForMainFrame()) {
+                    panelLoaded = false;
+                    view.loadDataWithBaseURL(null,
+                            "<html><body style='margin:0;background:#0F1226;color:#EAEAFF;font:15px sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;text-align:center;padding:24px'>Yasam AI butuh internet.<br>Tutup lalu buka lagi setelah tersambung.</body></html>",
+                            "text/html", "UTF-8", null);
+                }
+            }
+        });
+        if (Build.VERSION.SDK_INT >= 30) {
+            panelWeb.setOnApplyWindowInsetsListener((v, ins) -> {
+                int h = ins.getInsets(WindowInsets.Type.ime()).bottom;
+                if (h != imeH) { imeH = h; applyPanelSize(); }
+                return ins;
+            });
+        }
+        // Tertutup: jendela 1x1 yang tidak bisa disentuh, tetapi JavaScript tetap hidup (untuk auto scan).
+        panelLp = new WindowManager.LayoutParams(1, 1, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                closedFlags(), PixelFormat.TRANSLUCENT);
+        panelLp.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
+        panelLp.softInputMode = Build.VERSION.SDK_INT >= 30 ? WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING
+                : WindowManager.LayoutParams.SOFT_INPUT_ADJUST_PAN;
+        panelWeb.setAlpha(0f);
+        wm.addView(panelWeb, panelLp);
+        panelWeb.loadUrl(Config.PANEL_URL);
+    }
+
+    private int closedFlags() {
+        return WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+                | WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED;
+    }
+
+    private int openFlags() {
+        return WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL | WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED;
+    }
+
+    private void applyPanelSize() {
+        if (panelWeb == null || !panelOpen) return;
+        int sw = getResources().getDisplayMetrics().widthPixels, sh = getResources().getDisplayMetrics().heightPixels;
+        int avail = sh - imeH - dp(36) - dp(8);
+        panelLp.width = sw - dp(16);
+        panelLp.height = Math.max(dp(200), Math.min(dp(560), avail));
+        panelLp.y = imeH + dp(8);
+        panelLp.flags = openFlags();
+        try { wm.updateViewLayout(panelWeb, panelLp); } catch (Exception ignored) { }
     }
 
     private void openPanel() {
-        if (panel == null) buildPanel();
-        int w = Math.min(getResources().getDisplayMetrics().widthPixels - dp(24), dp(420));
-        panelLp = new WindowManager.LayoutParams(w, WindowManager.LayoutParams.WRAP_CONTENT,
-                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
-                PixelFormat.TRANSLUCENT);
-        panelLp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
-        panelLp.y = dp(60);
-        panelLp.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_PAN;
-        wm.addView(panel, panelLp);
+        if (panelWeb == null) return;
+        if (fabHidden) setFabHidden(false);
+        if (!panelLoaded) panelWeb.loadUrl(Config.PANEL_URL);
         panelOpen = true;
-        if (bubble != null) bubble.setAlpha(0.9f);
+        applyPanelSize();
+        panelWeb.setAlpha(0f);
+        panelWeb.setTranslationY(dp(36));
+        panelWeb.animate().alpha(1f).translationY(0f).setDuration(240)
+                .setInterpolator(new android.view.animation.DecelerateInterpolator()).start();
+        if (fab != null) fab.setVisibility(View.GONE);
+        panelWeb.requestFocus();
+        sendToPanel("onOpen", "");
     }
 
-    private void buildPanel() {
-        int cBg = Color.parseColor("#202124"), cText = Color.parseColor("#E8EAED"), cHint = Color.parseColor("#9AA0A6");
-        int cField = Color.parseColor("#2D2F31"), cAccent = Color.parseColor("#8AB4F8");
-        panel = new LinearLayout(this);
-        panel.setOrientation(LinearLayout.VERTICAL);
-        panel.setBackground(round(cBg, 18));
-        panel.setPadding(dp(12), dp(10), dp(12), dp(10));
-        panel.setElevation(dp(8));
-
-        LinearLayout head = new LinearLayout(this);
-        head.setOrientation(LinearLayout.HORIZONTAL);
-        head.setGravity(Gravity.CENTER_VERTICAL);
-        TextView title = new TextView(this);
-        title.setText("Asisten");
-        title.setTextColor(cText);
-        title.setTextSize(15);
-        title.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1f));
-        TextView x = new TextView(this);
-        x.setText("\u2715");
-        x.setTextColor(cHint);
-        x.setTextSize(16);
-        x.setPadding(dp(12), dp(4), dp(4), dp(4));
-        x.setOnClickListener(v -> closePanel());
-        head.addView(title);
-        head.addView(x);
-        panel.addView(head);
-
-        input = new EditText(this);
-        input.setHint("Tulis pertanyaan");
-        input.setHintTextColor(cHint);
-        input.setTextColor(cText);
-        input.setTextSize(15);
-        input.setMaxLines(3);
-        input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
-        input.setBackground(round(cField, 12));
-        input.setPadding(dp(12), dp(10), dp(12), dp(10));
-        LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(-1, -2);
-        ilp.topMargin = dp(8);
-        panel.addView(input, ilp);
-
-        LinearLayout btns = new LinearLayout(this);
-        btns.setOrientation(LinearLayout.HORIZONTAL);
-        btns.addView(actionBtn("Tanya", cAccent, true, v -> doAsk()));
-        btns.addView(actionBtn("Scan layar", cField, false, v -> doScan()));
-        btns.addView(actionBtn("Balas", cField, false, v -> doReply()));
-        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(-1, -2);
-        blp.topMargin = dp(8);
-        panel.addView(btns, blp);
-
-        ScrollView sv = new ScrollView(this);
-        sv.setLayoutParams(new LinearLayout.LayoutParams(-1, dp(130)));
-        result = new TextView(this);
-        result.setTextColor(cText);
-        result.setTextSize(14);
-        result.setPadding(dp(4), dp(10), dp(4), dp(4));
-        result.setText(Prefs.ready(this) ? "Tulis pertanyaan lalu tekan Tanya, atau tekan Scan layar / Balas untuk membaca layar."
-                : "Buka aplikasi Asisten dulu untuk mengisi alamat server dan key.");
-        sv.addView(result);
-        panel.addView(sv);
-
-        TextView copy = new TextView(this);
-        copy.setText("Salin jawaban");
-        copy.setTextColor(cAccent);
-        copy.setTextSize(14);
-        copy.setGravity(Gravity.END);
-        copy.setPadding(dp(8), dp(6), dp(4), dp(2));
-        copy.setOnClickListener(v -> {
-            if (lastAnswer.isEmpty()) return;
-            ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
-            cm.setPrimaryClip(ClipData.newPlainText("jawaban", lastAnswer));
-            copy.setText("Tersalin");
-            ui.postDelayed(() -> copy.setText("Salin jawaban"), 1200);
-        });
-        panel.addView(copy);
+    private void closePanel() {
+        if (panelWeb == null) return;
+        InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+        if (imm != null) imm.hideSoftInputFromWindow(panelWeb.getWindowToken(), 0);
+        panelOpen = false;
+        imeH = 0;
+        panelWeb.animate().cancel();
+        panelWeb.setAlpha(0f);
+        panelLp.width = 1; panelLp.height = 1; panelLp.y = 0; panelLp.flags = closedFlags();
+        try { wm.updateViewLayout(panelWeb, panelLp); } catch (Exception ignored) { }
+        if (fab != null) fab.setVisibility(View.VISIBLE);
+        sendToPanel("onClose", "");
     }
 
-    private TextView actionBtn(String label, int color, boolean primary, View.OnClickListener l) {
-        TextView t = new TextView(this);
-        t.setText(label);
-        t.setGravity(Gravity.CENTER);
-        t.setTextSize(14);
-        t.setTextColor(primary ? Color.parseColor("#202124") : Color.parseColor("#E8EAED"));
-        t.setBackground(round(color, 12));
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(42), 1f);
-        lp.setMargins(dp(3), 0, dp(3), 0);
-        t.setLayoutParams(lp);
-        t.setOnClickListener(l);
-        return t;
+    private void sendToPanel(String fn, String argJson) {
+        if (panelWeb == null) return;
+        panelWeb.evaluateJavascript("window.Yasam&&window.Yasam." + fn + "&&window.Yasam." + fn + "(" + argJson + ")", null);
     }
 
-    private interface Job { String call() throws Exception; }
+    private void toast(String m) { Toast.makeText(this, m, Toast.LENGTH_SHORT).show(); }
 
-    private void run(String loading, Job job) {
-        if (busy) return;
-        busy = true;
-        result.setText(loading);
-        io.execute(() -> {
-            String out;
-            try { out = job.call(); if (out == null || out.trim().isEmpty()) out = "AI tidak mengirim jawaban."; }
-            catch (Exception e) { out = e.getMessage() == null ? "Terjadi kesalahan." : e.getMessage(); }
-            final String fOut = out;
-            ui.post(() -> { busy = false; lastAnswer = fOut; if (result != null) result.setText(fOut); });
-        });
-    }
+    // ---------- Jembatan ke panel.html ----------
 
-    private boolean ready() {
-        if (!Prefs.ready(this)) { result.setText("Buka aplikasi Asisten dulu untuk mengisi alamat server dan key."); return false; }
-        return !busy;
-    }
-
-    private void doAsk() {
-        if (!ready()) return;
-        final String q = input.getText().toString().trim();
-        if (q.isEmpty()) { result.setText("Tulis pertanyaan dulu."); return; }
-        run("Menunggu jawaban...", () -> Api.chat(Prefs.server(this), Prefs.key(this), q));
-    }
-
-    private void doReply() {
-        if (!ready()) return;
-        String screen = readScreenText();
-        if (screen.length() < 3) { result.setText("Tidak ada teks yang bisa dibaca di layar."); return; }
-        if (screen.length() > 1500) screen = screen.substring(screen.length() - 1500);
-        final String hint = input.getText().toString().trim();
-        final String prompt = "Di bawah ini teks dari layar sebuah percakapan. Buat SATU balasan chat yang singkat, natural, dan sopan "
-                + "untuk pesan terakhir lawan bicara, dalam bahasa yang sama dengan percakapan. Tulis hanya isi balasannya, tanpa tanda kutip atau penjelasan."
-                + (hint.isEmpty() ? "" : " Maksud balasan saya: " + hint + ".")
-                + "\n\n<<<LAYAR\n" + screen + "\nLAYAR>>>";
-        run("Menyusun balasan...", () -> Api.chat(Prefs.server(this), Prefs.key(this), prompt));
-    }
-
-    private void doScan() {
-        if (!ready()) return;
-        final String text = readScreenText();
-        if (text.length() >= 60) {
-            run("Memindai soal...", () -> Api.solve(Prefs.server(this), Prefs.key(this), text, null));
-            return;
+    private final class PanelBridge {
+        @JavascriptInterface public String tier() { return "vip"; }
+        @JavascriptInterface public String key() { return Config.KEY; }
+        @JavascriptInterface public void scanText() { ui.post(() -> pushPageText()); }
+        @JavascriptInterface public void pick(final String q, final String text, final String key) { ui.post(() -> pickOnScreen(q, text, key)); }
+        @JavascriptInterface public void next() { ui.post(() -> goNext()); }
+        @JavascriptInterface public void copy(final String t) {
+            ui.post(() -> {
+                ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                cm.setPrimaryClip(ClipData.newPlainText("Teks", t == null ? "" : t));
+                toast("Tersalin");
+            });
         }
-        // Teks sedikit: kemungkinan soal berupa gambar. Sembunyikan panel dan bubble sebentar agar tidak ikut terpotret.
-        busy = true;
-        result.setText("Memotret layar...");
-        panel.setVisibility(View.INVISIBLE);
-        bubble.setVisibility(View.INVISIBLE);
-        ui.postDelayed(() -> takeShot(img -> {
-            panel.setVisibility(View.VISIBLE);
-            bubble.setVisibility(View.VISIBLE);
-            busy = false;
-            if (img == null) { result.setText("Gagal memotret layar (butuh Android 11+)."); return; }
-            run("Membaca soal dari gambar...", () -> Api.solve(Prefs.server(this), Prefs.key(this), text, img));
-        }), 450);
+        @JavascriptInterface public void toast(final String m) { ui.post(() -> ScreenReaderService.this.toast(m)); }
+        @JavascriptInterface public void close() { ui.post(() -> closePanel()); }
+        @JavascriptInterface public void hide() { ui.post(() -> { closePanel(); setFabHidden(true); toast("Yasam AI jadi titik redup di tepi layar. Ketuk titik itu untuk menampilkan lagi."); }); }
+        @JavascriptInterface public void captureScreen() { ui.post(() -> captureForPanel()); }
+        @JavascriptInterface public void badge(final String t) { ui.post(() -> { if (fab != null) fab.setText(t == null || t.isEmpty() ? "Y" : t); }); }
     }
 
-    /** Teks yang terlihat di jendela aplikasi (bukan keyboard). */
-    String readScreenText() {
-        StringBuilder sb = new StringBuilder();
+    private final class OverlayBridge {
+        @JavascriptInterface public void typing(final boolean on) {
+            ui.post(() -> { if (Build.VERSION.SDK_INT < 30 && panelOpen) { panelLp.height = on ? Math.round(getResources().getDisplayMetrics().heightPixels * 0.42f) : dp(560); applyPanelSizeLegacy(); } });
+        }
+    }
+
+    private void applyPanelSizeLegacy() {
+        try { wm.updateViewLayout(panelWeb, panelLp); } catch (Exception ignored) { }
+    }
+
+    // ---------- Membaca layar ----------
+
+    private static final class Item {
+        String text = "", cls = "";
+        boolean checkable, checked, clickable, enabled;
+        Rect r = new Rect();
+        AccessibilityNodeInfo node;
+    }
+
+    private List<Item> snapshot() {
+        List<Item> out = new ArrayList<>();
         try {
             List<AccessibilityWindowInfo> wins = getWindows();
             if (wins != null) {
                 for (AccessibilityWindowInfo w : wins) {
                     if (w.getType() != AccessibilityWindowInfo.TYPE_APPLICATION) continue;
                     AccessibilityNodeInfo root = w.getRoot();
-                    if (root != null) collect(root, sb, 0);
+                    if (root != null) walk(root, out, 0);
                 }
             }
-            if (sb.length() == 0) {
+            if (out.isEmpty()) {
                 AccessibilityNodeInfo root = getRootInActiveWindow();
-                if (root != null) collect(root, sb, 0);
+                if (root != null) walk(root, out, 0);
             }
         } catch (Exception ignored) { }
-        return sb.toString().trim();
+        return out;
     }
 
-    private void collect(AccessibilityNodeInfo n, StringBuilder sb, int depth) {
-        if (n == null || sb.length() >= MAX_CHARS || depth > 60) return;
+    private void walk(AccessibilityNodeInfo n, List<Item> out, int depth) {
+        if (n == null || out.size() > 3000 || depth > 60) return;
         if (!n.isVisibleToUser()) return;
-        if (getPackageName().contentEquals(n.getPackageName() == null ? "" : n.getPackageName())) return;
+        CharSequence pk = n.getPackageName();
+        if (pk != null && getPackageName().contentEquals(pk)) return;
         CharSequence t = n.getText();
         if (t == null || t.length() == 0) t = n.getContentDescription();
-        if (t != null && t.length() > 0) {
-            if (sb.length() > 0) sb.append('\n');
-            sb.append(t);
+        CharSequence cn = n.getClassName();
+        String cls = cn == null ? "" : cn.toString();
+        boolean ctl = n.isCheckable() || cls.contains("RadioButton") || cls.contains("CheckBox");
+        if ((t != null && t.length() > 0) || ctl || cls.contains("Image")) {
+            Item it = new Item();
+            it.text = t == null ? "" : t.toString().replace('\u00a0', ' ').trim();
+            it.cls = cls; it.checkable = ctl; it.checked = n.isChecked();
+            it.clickable = n.isClickable(); it.enabled = n.isEnabled(); it.node = n;
+            n.getBoundsInScreen(it.r);
+            out.add(it);
         }
-        for (int i = 0; i < n.getChildCount(); i++) collect(n.getChild(i), sb, depth + 1);
+        for (int i = 0; i < n.getChildCount(); i++) walk(n.getChild(i), out, depth + 1);
+    }
+
+    private static final Pattern OPT_LINE = Pattern.compile("^\\(?[A-Ea-e][.)]\\s*\\S.*");
+    private static final Pattern NEXT_EXACT = Pattern.compile("^(lanjut|lanjutkan|continue|>|>>|\u203a|\u00bb|\u2192)$", Pattern.CASE_INSENSITIVE);
+    private static final Pattern NEXT_LIKE = Pattern.compile("(next|selanjutnya|berikutnya)", Pattern.CASE_INSENSITIVE);
+
+    private Item findNext(List<Item> items) {
+        for (Item it : items) {
+            String t = it.text;
+            if (t.isEmpty() || t.length() > 30 || !it.enabled) continue;
+            if (it.checkable || it.cls.contains("Image")) continue;
+            if (NEXT_EXACT.matcher(t).matches() || NEXT_LIKE.matcher(t).find()) return it;
+        }
+        return null;
+    }
+
+    private void pushPageText() {
+        String json = "null";
+        try {
+            List<Item> items = snapshot();
+            StringBuilder sb = new StringBuilder();
+            int ctl = 0, checked = 0, letters = 0;
+            boolean bigImage = false;
+            int sw = getResources().getDisplayMetrics().widthPixels, sh = getResources().getDisplayMetrics().heightPixels;
+            String prev = "";
+            for (Item it : items) {
+                if (it.checkable) { ctl++; if (it.checked) checked++; }
+                if (it.cls.contains("Image") && it.r.width() >= sw * 0.5 && it.r.height() >= sh * 0.12) bigImage = true;
+                if (it.text.isEmpty() || it.text.equals(prev) || sb.length() >= 7000) continue;
+                if (OPT_LINE.matcher(it.text).matches()) letters++;
+                if (sb.length() > 0) sb.append('\n');
+                sb.append(it.text);
+                prev = it.text;
+            }
+            String text = sb.toString().trim();
+            if (bigImage) text += "\n[GAMBAR: gambar besar di layar]";
+            boolean quiz = ctl >= 2 || letters >= 2;
+            JSONObject o = new JSONObject();
+            o.put("quiz", quiz).put("text", text).put("vis", text).put("vq", false)
+                    .put("nextReady", findNext(items) != null).put("checked", checked);
+            json = o.toString();
+        } catch (Exception ignored) { }
+        sendToPanel("onPageText", json);
+    }
+
+    // ---------- Memilih jawaban & lanjut ----------
+
+    private static String norm(String s) {
+        return s == null ? "" : s.replace('\u00a0', ' ').replaceAll("\\s+", " ").trim().toLowerCase();
+    }
+
+    private static String stripKey(String s) {
+        return norm(s).replaceFirst("^\\(?[a-h][.):]\\s+", "").trim();
+    }
+
+    private boolean clickItem(Item it) {
+        AccessibilityNodeInfo n = it.node;
+        for (int i = 0; i < 5 && n != null; i++) {
+            if (n.isClickable() && n.isEnabled() && n.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true;
+            n = n.getParent();
+        }
+        return tap(it.r.centerX(), it.r.centerY());
+    }
+
+    private boolean tap(int x, int y) {
+        if (Build.VERSION.SDK_INT < 24 || x <= 0 || y <= 0) return false;
+        Path p = new Path();
+        p.moveTo(x, y);
+        GestureDescription g = new GestureDescription.Builder()
+                .addStroke(new GestureDescription.StrokeDescription(p, 0, 60)).build();
+        return dispatchGesture(g, null, null);
+    }
+
+    private void pickOnScreen(String q, String optText, String key) {
+        try {
+            List<Item> items = snapshot();
+            String question = String.valueOf(q);
+            boolean img = question.startsWith("[GAMBAR]");
+            if (img) question = question.replaceFirst("^\\[GAMBAR\\]\\s*", "");
+            if (img && pickByLetter(items, key)) return;
+            String want = stripKey(optText);
+            if (want.isEmpty()) { toast("Opsi tidak ditemukan di layar."); return; }
+            String qn = norm(question.replaceAll("\\\\\\(.*?\\\\\\)", " ")).replaceFirst("^\\d+[.)]\\s*", "");
+            if (qn.length() > 25) qn = qn.substring(0, 25);
+            int start = 0;
+            if (qn.length() >= 6) {
+                for (int i = 0; i < items.size(); i++) if (norm(items.get(i).text).contains(qn)) { start = i + 1; break; }
+            }
+            Item hit = bestOption(items, start, want);
+            if (hit == null && start > 0) hit = bestOption(items, 0, want);
+            if (hit == null) { toast("Opsi tidak ditemukan di layar."); return; }
+            if (hit.checked) return;
+            clickItem(hit);
+        } catch (Exception e) { toast("Gagal memilih jawaban."); }
+    }
+
+    private Item bestOption(List<Item> items, int from, String want) {
+        Item hit = null; int hitLen = Integer.MAX_VALUE;
+        for (int i = from; i < items.size(); i++) {
+            Item c = items.get(i);
+            String t = stripKey(c.text);
+            if (t.isEmpty()) continue;
+            if (t.equals(want) || (want.length() > 3 && t.length() <= want.length() + 6 && t.contains(want))) {
+                if (t.length() < hitLen) { hit = c; hitLen = t.length(); }
+            }
+        }
+        return hit;
+    }
+
+    private boolean pickByLetter(List<Item> items, String key) {
+        String k = key == null ? "" : key;
+        if (!k.matches("^[A-Ha-h]$")) return false;
+        String low = k.toLowerCase();
+        Pattern re = Pattern.compile("^\\(?" + low + "[.):]?$");
+        for (Item c : items) {
+            if (c.text.length() > 0 && c.text.length() <= 6 && re.matcher(norm(c.text)).matches()) { clickItem(c); return true; }
+        }
+        List<Item> ctl = new ArrayList<>();
+        for (Item c : items) if (c.checkable) ctl.add(c);
+        int idx = "abcdefgh".indexOf(low);
+        if (ctl.size() >= 2 && ctl.size() <= 8 && idx < ctl.size()) { clickItem(ctl.get(idx)); return true; }
+        return false;
+    }
+
+    private void goNext() {
+        Item n = findNext(snapshot());
+        if (n == null) { toast("Tombol lanjut tidak ditemukan."); return; }
+        clickItem(n);
+    }
+
+    // ---------- Potret layar ----------
+
+    private void captureForPanel() {
+        if (panelWeb == null) return;
+        final boolean wasOpen = panelOpen;
+        panelWeb.setAlpha(0f);
+        if (fab != null) fab.setVisibility(View.GONE);
+        ui.postDelayed(() -> takeShot(img -> {
+            if (wasOpen) panelWeb.setAlpha(1f); else if (fab != null) fab.setVisibility(View.VISIBLE);
+            if (img == null) sendToPanel("onImageError", JSONObject.quote("Layar tidak berhasil dipotret (butuh Android 11+)."));
+            else sendToPanel("onImage", JSONObject.quote(img) + ",\"image/jpeg\",\"layar\"");
+        }), 450);
     }
 
     /** Tangkapan layar (Android 11+), dikecilkan lalu di-base64 sebagai JPEG. Null bila gagal. */
@@ -345,8 +534,7 @@ public class ScreenReaderService extends AccessibilityService {
                         Bitmap hw = Bitmap.wrapHardwareBuffer(hb, cs);
                         if (hw != null) {
                             Bitmap soft = hw.copy(Bitmap.Config.ARGB_8888, false);
-                            int max = 1280;
-                            float sc = Math.min(1f, max / (float) Math.max(soft.getWidth(), soft.getHeight()));
+                            float sc = Math.min(1f, 1280f / Math.max(soft.getWidth(), soft.getHeight()));
                             Bitmap small = sc < 1f
                                     ? Bitmap.createScaledBitmap(soft, Math.round(soft.getWidth() * sc), Math.round(soft.getHeight() * sc), true)
                                     : soft;

@@ -1,17 +1,18 @@
-# Asisten (panel melayang)
+# Yasam AI (melayang untuk seluruh HP)
 
-Bubble kecil yang bisa digeser dan tampil di atas semua aplikasi. Ketuk untuk membuka panel:
-- **Tanya**: tulis pertanyaan, jawaban muncul di panel (bisa disalin).
-- **Scan layar**: membaca teks soal di layar; jika teks sedikit, layar dipotret dan soal gambar dibaca (Android 11+).
-- **Balas**: membaca percakapan di layar dan menyusun satu balasan. Teks di kolom dipakai sebagai maksud balasan.
+Tombol Y melayang di atas semua aplikasi. Panelnya adalah panel Yasam AI dari server apk-ai (tampilan dan fitur sama:
+Scan soal, Jalankan otomatis, Soal berikutnya, Jawab dari gambar, Salin teks layar, tanya AI). Layar dibaca, jawaban
+dipilih, dan tombol lanjut ditekan lewat layanan Aksesibilitas.
 
-Memakai backend Vercel apk-ai (`/api/chat`, `/api/solve`, `/api/verify-key`). Panel tampil lewat layanan Aksesibilitas,
-jadi tidak perlu izin "tampil di atas aplikasi lain". Layar hanya dibaca saat Scan/Balas ditekan.
+## Server dan key
+Tidak ada input di aplikasi. Server ditanam saat build (default `https://apk-ai-e9w41.vercel.app`, bisa diubah lewat
+variable `YASAM_SERVER`) dan key VIP diambil dari **secret `YASAM_KEY`**. Key tidak pernah disimpan di kode.
 
-## Build
-Actions > **Build Keyboard AI APK** > unduh artifact `yasam-keyboard-ai-apk`.
+1. Repo > Settings > Secrets and variables > Actions > New repository secret: `YASAM_KEY` = key VIP.
+2. Actions > **Build Yasam AI APK** > Run workflow (atau push ke main) > unduh artifact `yasam-ai-apk`.
+
+Disarankan repo ini **private**, karena APK berisi key.
 
 ## Pasang
-1. Buka aplikasi **Asisten**, isi alamat server (tanpa `/api`) dan key, tekan **Simpan & cek key**.
-2. Pengaturan > Aksesibilitas > **Asisten - Panel Layar** > aktifkan. Bubble langsung muncul.
-3. Android 13+: bila tombol aktifkan abu-abu, buka Info aplikasi > titik tiga > **Izinkan setelan terbatas**.
+Buka aplikasi, pilih Pengaturan Aksesibilitas > **Yasam AI** > aktifkan. Tombol Y langsung muncul.
+Android 13+: bila tombol abu-abu, Info aplikasi > titik tiga > **Izinkan setelan terbatas**.

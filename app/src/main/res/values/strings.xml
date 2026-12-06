@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">Asisten</string>
-    <string name="reader_label">Asisten - Panel Layar</string>
-    <string name="reader_desc">Menampilkan panel melayang. Membaca teks (dan tangkapan layar) hanya saat Anda menekan Scan atau Balas, lalu mengirimnya ke server Anda.</string>
+    <string name="app_name">Yasam AI</string>
+    <string name="reader_label">Yasam AI</string>
+    <string name="reader_desc">Menampilkan tombol Yasam AI melayang. Membaca teks layar, memotret layar, dan mengetuk pilihan jawaban hanya atas perintah Anda dari panel Yasam AI.</string>
 </resources>

@@ -3,111 +3,57 @@ package com.yasamdev.keyboardai;
 import android.app.Activity;
 import android.content.Intent;
 import android.graphics.Color;
+import android.graphics.Typeface;
 import android.os.Bundle;
 import android.provider.Settings;
-import android.text.InputType;
-import android.view.inputmethod.InputMethodManager;
 import android.widget.Button;
-import android.widget.EditText;
 import android.widget.LinearLayout;
-import android.widget.ScrollView;
 import android.widget.TextView;
-import android.widget.Toast;
 
-/** Layar pengaturan: alamat server, key, dan tombol untuk mengaktifkan keyboard serta pembaca layar. */
+/** Layar pembuka: hanya petunjuk mengaktifkan Aksesibilitas. Server dan key sudah tertanam saat build. */
 public class MainActivity extends Activity {
-    private EditText serverIn, keyIn;
     private TextView status;
-    private Button saveBtn;
 
     private int dp(float v) { return Math.round(v * getResources().getDisplayMetrics().density); }
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
-        ScrollView sv = new ScrollView(this);
-        sv.setBackgroundColor(Color.parseColor("#12142B"));
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
-        col.setPadding(dp(20), dp(36), dp(20), dp(24));
-        sv.addView(col);
+        col.setBackgroundColor(Color.parseColor("#0F1226"));
+        col.setPadding(dp(24), dp(56), dp(24), dp(24));
 
-        col.addView(text("Asisten", 24, true));
-        col.addView(text("Isi alamat server dan key, lalu aktifkan panel melayang.", 14, false));
-
-        col.addView(label("1. Alamat server"));
-        serverIn = input("https://domain-kamu.vercel.app", false);
-        serverIn.setText(Prefs.server(this));
-        col.addView(serverIn);
-
-        col.addView(label("2. Key"));
-        keyIn = input("Masukkan key", true);
-        keyIn.setText(Prefs.key(this));
-        col.addView(keyIn);
-
-        saveBtn = button("Simpan & cek key", v -> save());
-        col.addView(saveBtn);
-        status = text(Prefs.ready(this) ? "Tersimpan." : "Belum tersimpan.", 14, false);
+        TextView title = text("Yasam AI", 26, "#EAEAFF", true);
+        col.addView(title);
+        col.addView(text("Tombol Y melayang akan muncul di atas semua aplikasi setelah izin Aksesibilitas diaktifkan.", 14, "#9AA0D6", false));
+        status = text("", 15, "#34D399", true);
+        status.setPadding(0, dp(18), 0, dp(10));
         col.addView(status);
 
-        col.addView(label("3. Aktifkan panel melayang"));
-        col.addView(text("Di Aksesibilitas pilih \"Asisten - Panel Layar\" lalu aktifkan. Bubble kecil muncul di tepi layar: ketuk untuk membuka panel, tahan dan geser untuk memindahkan. Jika tombolnya abu-abu (Android 13+), buka Info aplikasi > titik tiga > Izinkan setelan terbatas.", 13, false));
-        col.addView(button("Buka pengaturan aksesibilitas", v -> startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))));
+        Button open = new Button(this);
+        open.setText("Buka pengaturan Aksesibilitas");
+        open.setAllCaps(false);
+        open.setOnClickListener(v -> startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
+        col.addView(open);
 
-        setContentView(sv);
+        col.addView(text("Pilih \"Yasam AI\" lalu aktifkan. Jika tombolnya abu-abu (Android 13+): Info aplikasi > titik tiga > Izinkan setelan terbatas.", 13, "#9AA0D6", false));
+        setContentView(col);
     }
 
-    private void save() {
-        final String server = Api.normalize(serverIn.getText().toString());
-        final String key = keyIn.getText().toString().trim();
-        if (server.isEmpty() || key.isEmpty()) { Toast.makeText(this, "Isi alamat server dan key.", Toast.LENGTH_SHORT).show(); return; }
-        saveBtn.setEnabled(false);
-        status.setText("Memeriksa key...");
-        new Thread(() -> {
-            String msg; String tier = null;
-            try { tier = Api.verify(server, key); msg = "Key benar."; }
-            catch (Exception e) { msg = e.getMessage() == null ? "Gagal memeriksa key." : e.getMessage(); }
-            final String fMsg = msg; final String fTier = tier;
-            runOnUiThread(() -> {
-                saveBtn.setEnabled(true);
-                if (fTier != null) Prefs.save(this, server, key, fTier);
-                status.setText(fMsg);
-            });
-        }).start();
+    @Override protected void onResume() {
+        super.onResume();
+        boolean on = ScreenReaderService.instance != null;
+        status.setText(on ? "Aktif. Tombol Y sudah tampil di layar." : "Belum aktif.");
+        status.setTextColor(Color.parseColor(on ? "#34D399" : "#FBBF24"));
     }
 
-    private TextView text(String s, int sp, boolean bold) {
+    private TextView text(String s, int sp, String color, boolean bold) {
         TextView t = new TextView(this);
         t.setText(s);
         t.setTextSize(sp);
-        t.setTextColor(Color.WHITE);
-        if (bold) t.setTypeface(null, android.graphics.Typeface.BOLD);
+        t.setTextColor(Color.parseColor(color));
+        if (bold) t.setTypeface(null, Typeface.BOLD);
         t.setPadding(0, dp(6), 0, dp(6));
         return t;
-    }
-
-    private TextView label(String s) {
-        TextView t = text(s, 15, true);
-        t.setTextColor(Color.parseColor("#B9A8FF"));
-        t.setPadding(0, dp(18), 0, dp(4));
-        return t;
-    }
-
-    private EditText input(String hint, boolean secret) {
-        EditText e = new EditText(this);
-        e.setHint(hint);
-        e.setHintTextColor(Color.GRAY);
-        e.setTextColor(Color.WHITE);
-        e.setSingleLine(true);
-        e.setInputType(secret ? (InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD)
-                : (InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI));
-        return e;
-    }
-
-    private Button button(String s, android.view.View.OnClickListener l) {
-        Button b = new Button(this);
-        b.setText(s);
-        b.setAllCaps(false);
-        b.setOnClickListener(l);
-        return b;
     }
 }
