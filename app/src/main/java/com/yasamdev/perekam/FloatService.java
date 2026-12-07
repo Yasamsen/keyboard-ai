@@ -146,8 +146,9 @@ public class FloatService extends AccessibilityService {
         menu.setPadding(dp(6), dp(4), dp(6), dp(4));
         TextView shot = round("📷", dp(42), Color.parseColor("#3C4043"), 18);
         TextView rec = round("⏺", dp(42), Color.parseColor("#C5221F"), 18);
+        TextView win = round("\uD83E\uDE9F", dp(42), Color.parseColor("#1A73E8"), 18);
         TextView close = round("✕", dp(42), Color.parseColor("#3C4043"), 16);
-        for (TextView t : new TextView[]{shot, rec, close}) {
+        for (TextView t : new TextView[]{shot, rec, win, close}) {
             LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(dp(42), dp(42));
             p.setMargins(dp(3), 0, dp(3), 0);
             t.setLayoutParams(p);
